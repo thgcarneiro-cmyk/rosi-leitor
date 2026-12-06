@@ -49,7 +49,7 @@ input:focus{outline:none;border-color:var(--berry);background:#fff}
 const Q = new URLSearchParams(location.search);
 const K = (Q.get('k') || '').replace(/[^\w-]/g, '');
 const VOLTA = Q.get('volta') || '';
-const VOLTA_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+\/|macros\/)s\/[\w-]+\/(exec|dev)$/.test(VOLTA);
+const VOLTA_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+\/|macros\/)(u\/\d+\/)?s\/[\w-]+\/(exec|dev)$/.test(VOLTA);
 const FORMATOS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code'];
 const $ = id => document.getElementById(id);
 let stream = null, timer = null, lib = null, feito = false;
@@ -69,28 +69,37 @@ function lido(cod) {
   try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
   $('hint').textContent = '';
   msg('Código lido<br><span class="big">' + cod + '</span>', 'ok');
-  // 1) Caminho rápido: entrega direto para a aba do app e espera a confirmação
-  let tentouDireto = false;
-  try { if (window.opener && K) { window.opener.postMessage({ tipo: 'rosi-codigo', k: K, codigo: cod }, '*'); tentouDireto = true; } } catch (e) {}
-  // 2) Caminho reserva (só se o app não confirmar): envia pelo servidor do app
-  setTimeout(() => { if (!confirmado) reserva(cod); }, tentouDireto ? 2500 : 150);
+  // Entrega direto para a aba do app. Se ela estiver "congelada" pelo celular,
+  // a mensagem fica guardada e é lida assim que você voltar para o app.
+  let enviado = false;
+  try { if (window.opener && K) { window.opener.postMessage({ tipo: 'rosi-codigo', k: K, codigo: cod }, '*'); enviado = true; } } catch (e) {}
+  if (enviado) {
+    msg('Código lido<br><span class="big">' + cod + '</span><br>Voltando para o app…', 'ok');
+    try { window.opener.focus(); } catch (e) {}
+    setTimeout(() => { try { window.close(); } catch (e) {} opcoes(cod, false); }, 300);
+  } else opcoes(cod, true);
 }
 let confirmado = false;
 window.addEventListener('message', e => {
   if (!e.data || e.data.tipo !== 'rosi-ok' || e.data.k !== K || confirmado) return;
   confirmado = true;
   const b = document.querySelector('.big');
-  msg('Código enviado ao app<br><span class="big">' + (b ? b.textContent : '') + '</span><br><br>Pode fechar esta aba e voltar ao Rosi Shop.', 'ok');
-  $('hint').textContent = '';
+  msg('O app recebeu o código<br><span class="big">' + (b ? b.textContent : '') + '</span><br><br>Pode fechar esta aba.', 'ok');
   setTimeout(() => { try { window.close(); } catch (x) {} }, 400);
 });
+// Se a aba não fechou sozinha: orienta a voltar e oferece alternativas
+function opcoes(cod, semApp) {
+  if (confirmado || $('opc')) return;
+  $('hint').textContent = '';
+  $('area').insertAdjacentHTML('beforeend', '<div id="opc">' +
+    (semApp ? '<p class="msg erro">Não encontrei a aba do Rosi Shop aberta.</p>' : '<p class="hint">Volte para a aba do <b>Rosi Shop</b> pelo botão de abas do Chrome. O produto aparece lá.</p>') +
+    '<button class="btn p" onclick="window.close()">Fechar esta aba</button>' +
+    (VOLTA_OK ? '<button class="btn" onclick="reserva(\'' + cod + '\')">O código não chegou? Enviar pelo servidor</button>' : '') +
+    '<button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + cod + '\').then(()=>this.textContent=\'Copiado\')">Copiar código</button></div>');
+}
 function reserva(cod) {
-  if (VOLTA_OK && K) {
-    msg('<span class="spin"></span>Enviando o código <b>' + cod + '</b> para o app…', 'ok');
-    location.replace(VOLTA + '?acao=codigo&k=' + encodeURIComponent(K) + '&c=' + encodeURIComponent(cod));
-  } else {
-    $('area').insertAdjacentHTML('beforeend', '<p class="hint">Copie o código e cole no app.</p><button class="btn p" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + cod + '\').then(()=>this.textContent=\'Copiado\')">Copiar código</button>');
-  }
+  msg('<span class="spin"></span>Enviando o código <b>' + cod + '</b> para o app…', 'ok');
+  location.replace(VOLTA + '?acao=codigo&k=' + encodeURIComponent(K) + '&c=' + encodeURIComponent(cod));
 }
 function erroCamera(e) {
   const n = String((e && (e.name || e)) || '');

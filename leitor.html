@@ -69,15 +69,28 @@ function lido(cod) {
   try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
   $('hint').textContent = '';
   msg('Código lido<br><span class="big">' + cod + '</span>', 'ok');
-  // 1) Caminho rápido: a aba do app ainda está aberta e recebe a mensagem
-  let entregue = false;
-  try { if (window.opener && K) { window.opener.postMessage({ tipo: 'rosi-codigo', k: K, codigo: cod }, '*'); entregue = true; } } catch (e) {}
-  if (entregue) { setTimeout(() => window.close(), 350); }
-  // 2) Caminho seguro: envia pelo servidor do app (funciona mesmo se o celular recarregou a outra aba)
-  setTimeout(() => {
-    if (VOLTA_OK && K) location.replace(VOLTA + '?acao=codigo&k=' + encodeURIComponent(K) + '&c=' + encodeURIComponent(cod));
-    else if (!entregue) $('area').insertAdjacentHTML('beforeend', '<p class="hint">Copie o código e cole no app.</p><button class="btn p" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + cod + '\').then(()=>this.textContent=\'Copiado\')">Copiar código</button>');
-  }, entregue ? 900 : 200);
+  // 1) Caminho rápido: entrega direto para a aba do app e espera a confirmação
+  let tentouDireto = false;
+  try { if (window.opener && K) { window.opener.postMessage({ tipo: 'rosi-codigo', k: K, codigo: cod }, '*'); tentouDireto = true; } } catch (e) {}
+  // 2) Caminho reserva (só se o app não confirmar): envia pelo servidor do app
+  setTimeout(() => { if (!confirmado) reserva(cod); }, tentouDireto ? 2500 : 150);
+}
+let confirmado = false;
+window.addEventListener('message', e => {
+  if (!e.data || e.data.tipo !== 'rosi-ok' || e.data.k !== K || confirmado) return;
+  confirmado = true;
+  const b = document.querySelector('.big');
+  msg('Código enviado ao app<br><span class="big">' + (b ? b.textContent : '') + '</span><br><br>Pode fechar esta aba e voltar ao Rosi Shop.', 'ok');
+  $('hint').textContent = '';
+  setTimeout(() => { try { window.close(); } catch (x) {} }, 400);
+});
+function reserva(cod) {
+  if (VOLTA_OK && K) {
+    msg('<span class="spin"></span>Enviando o código <b>' + cod + '</b> para o app…', 'ok');
+    location.replace(VOLTA + '?acao=codigo&k=' + encodeURIComponent(K) + '&c=' + encodeURIComponent(cod));
+  } else {
+    $('area').insertAdjacentHTML('beforeend', '<p class="hint">Copie o código e cole no app.</p><button class="btn p" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + cod + '\').then(()=>this.textContent=\'Copiado\')">Copiar código</button>');
+  }
 }
 function erroCamera(e) {
   const n = String((e && (e.name || e)) || '');

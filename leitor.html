@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Leitor de código — Rosi Shop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--paper:#F5F3F7;--surface:#fff;--ink:#24152B;--ink2:#62526A;--line:#E7DFEB;--field:#F2EDF5;--berry:#B5135B;--mint:#0E7C57;--mint-soft:#DCF2E8;--amber-soft:#FBEED3}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Atkinson Hyperlegible',system-ui,sans-serif;font-size:17px;line-height:1.45;background:var(--paper);color:var(--ink);-webkit-font-smoothing:antialiased}
+main{max-width:520px;margin:0 auto;padding:20px 16px 32px}
+h1{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-size:1.6em;letter-spacing:-.025em;margin:4px 0 14px}
+.view{position:relative;background:#000;border-radius:20px;overflow:hidden;aspect-ratio:3/4;max-height:62vh;width:100%}
+.view video{width:100%;height:100%;object-fit:cover;display:block}
+.frame{position:absolute;left:8%;right:8%;top:34%;bottom:34%;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+.frame::after{content:'';position:absolute;left:6%;right:6%;top:50%;height:2px;background:var(--berry);box-shadow:0 0 10px var(--berry)}
+#lib{border-radius:20px;overflow:hidden}
+.msg{padding:16px 18px;border-radius:16px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink2);margin:0 0 12px}
+.msg.erro{background:var(--amber-soft);box-shadow:none;color:var(--ink)}
+.msg.ok{background:var(--mint-soft);box-shadow:none;color:var(--mint);font-weight:700;font-size:1.1em}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;padding:10px 18px;border-radius:999px;border:0;background:var(--field);color:var(--ink);font:inherit;font-weight:700;cursor:pointer;margin-top:10px}
+.btn.p{background:var(--berry);color:#fff}
+.row{display:flex;gap:10px;margin-top:16px}
+input{flex:1;min-width:0;min-height:52px;padding:12px 14px;border:2px solid transparent;border-radius:14px;font:inherit;background:var(--field);color:var(--ink)}
+input:focus{outline:none;border-color:var(--berry);background:#fff}
+.row .btn{width:auto;margin:0}
+.big{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-size:2em;letter-spacing:-.02em;word-break:break-all}
+.hint{color:var(--ink2);font-size:.88em;text-align:center;margin:10px 0 0}
+.spin{width:1em;height:1em;border:2.5px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:sp .7s linear infinite;vertical-align:-.12em;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+:focus-visible{outline:3px solid var(--berry);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.spin{animation:none;opacity:.5}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Ler código de barras</h1>
+  <div id="area"><p class="msg"><span class="spin"></span>Abrindo a câmera…</p></div>
+  <p class="hint" id="hint">Aponte a câmera para o código de barras do produto.</p>
+  <div class="row"><input id="man" inputmode="numeric" placeholder="Ou digite o código" aria-label="Código do produto" onkeydown="if(event.key==='Enter')lido(this.value)"><button class="btn" onclick="lido(document.getElementById('man').value)">Enviar</button></div>
+  <button class="btn" onclick="history.length>1&&!window.opener?history.back():window.close()">Cancelar</button>
+</main>
+<script>
+// Parâmetros: k = chave da leitura; volta = endereço do app (para enviar o código pelo servidor)
+const Q = new URLSearchParams(location.search);
+const K = (Q.get('k') || '').replace(/[^\w-]/g, '');
+const VOLTA = Q.get('volta') || '';
+const VOLTA_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+\/|macros\/)s\/[\w-]+\/(exec|dev)$/.test(VOLTA);
+const FORMATOS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code'];
+const $ = id => document.getElementById(id);
+let stream = null, timer = null, lib = null, feito = false;
+
+function msg(html, cls) { $('area').innerHTML = '<p class="msg ' + (cls || '') + '">' + html + '</p>'; }
+function parar() {
+  if (timer) clearTimeout(timer);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (lib) { try { lib.stop().catch(() => {}); } catch (e) {} }
+  stream = null; lib = null;
+}
+function lido(cod) {
+  cod = String(cod || '').trim().replace(/[^\w.\-]/g, '');
+  if (!cod || feito) return;
+  feito = true;
+  parar();
+  try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+  $('hint').textContent = '';
+  msg('Código lido<br><span class="big">' + cod + '</span>', 'ok');
+  // 1) Caminho rápido: a aba do app ainda está aberta e recebe a mensagem
+  let entregue = false;
+  try { if (window.opener && K) { window.opener.postMessage({ tipo: 'rosi-codigo', k: K, codigo: cod }, '*'); entregue = true; } } catch (e) {}
+  if (entregue) { setTimeout(() => window.close(), 350); }
+  // 2) Caminho seguro: envia pelo servidor do app (funciona mesmo se o celular recarregou a outra aba)
+  setTimeout(() => {
+    if (VOLTA_OK && K) location.replace(VOLTA + '?acao=codigo&k=' + encodeURIComponent(K) + '&c=' + encodeURIComponent(cod));
+    else if (!entregue) $('area').insertAdjacentHTML('beforeend', '<p class="hint">Copie o código e cole no app.</p><button class="btn p" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + cod + '\').then(()=>this.textContent=\'Copiado\')">Copiar código</button>');
+  }, entregue ? 900 : 200);
+}
+function erroCamera(e) {
+  const n = String((e && (e.name || e)) || '');
+  if (/NotAllowed|Permission/i.test(n)) msg('A câmera foi negada. Toque no cadeado ao lado do endereço, em <b>Permissões › Câmera › Permitir</b>, e depois em "Tentar de novo".<button class="btn p" onclick="iniciar()">Tentar de novo</button>', 'erro');
+  else if (/NotFound|Overconstrained/i.test(n)) msg('Não encontrei uma câmera neste aparelho. Digite o código abaixo.', 'erro');
+  else if (/NotReadable/i.test(n)) msg('A câmera está sendo usada por outro app. Feche-o e toque em "Tentar de novo".<button class="btn p" onclick="iniciar()">Tentar de novo</button>', 'erro');
+  else msg('Não foi possível abrir a câmera (' + n.replace(/</g, '') + '). Digite o código abaixo.<button class="btn p" onclick="iniciar()">Tentar de novo</button>', 'erro');
+}
+async function iniciar() {
+  parar(); feito = false;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return msg('Este navegador não permite usar a câmera. Abra no Chrome ou no Safari, ou digite o código abaixo.', 'erro');
+  msg('<span class="spin"></span>Abrindo a câmera… Se o navegador perguntar, toque em <b>Permitir</b>.');
+  let det = null;
+  if ('BarcodeDetector' in window) {
+    try { const sup = await BarcodeDetector.getSupportedFormats(); const f = FORMATOS.filter(x => sup.indexOf(x) >= 0); if (f.length) det = new BarcodeDetector({ formats: f }); } catch (e) { det = null; }
+  }
+  if (!det) {
+    if (typeof Html5Qrcode === 'undefined') return msg('O leitor não carregou. Verifique a internet ou digite o código abaixo.', 'erro');
+    $('area').innerHTML = '<div id="lib"></div>';
+    lib = new Html5Qrcode('lib');
+    return lib.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * .85), height: Math.floor(Math.min(w, h) * .45) }) }, t => lido(t), () => {})
+      .catch(e => { lib = null; erroCamera(e); });
+  }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }); }
+  catch (e) { return erroCamera(e); }
+  $('area').innerHTML = '<div class="view"><video id="v" playsinline muted autoplay></video><div class="frame"></div></div>';
+  const v = $('v'); v.srcObject = stream;
+  try { await v.play(); } catch (e) {}
+  const ler = async () => {
+    if (!stream || feito) return;
+    try { if (v.readyState >= 2) { const r = await det.detect(v); if (r && r.length) return lido(r[0].rawValue); } } catch (e) {}
+    timer = setTimeout(ler, 140);
+  };
+  ler();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !feito && !stream && !lib) iniciar(); });
+window.addEventListener('pagehide', parar);
+iniciar();
+</script>
+</body>
+</html>
